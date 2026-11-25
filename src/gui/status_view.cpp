@@ -21,41 +21,152 @@ enum : int {
 
 namespace {
 
+// 一行 = 一条 porcelain 条目。★ 三个按钮原先只记了绝对路径（SvState::rowPaths），
+// 于是「暂存 / 取消暂存 / 撤销改动」只能对*路径*下手，语义天然是错的（实测三条都坏）：
+//   · 只改了一半的文件（X=M、Y=M）点「暂存」→ 把工作区剩下的改动也一起 add 了；
+//   · 未跟踪文件点「取消暂存」/「撤销改动」→ git 直接 "pathspec did not match"；
+//   · 已暂存的删除点「撤销改动」→ 只恢复了工作区，暂存区里的 D 还在。
+// 现在按条目类型分别组装**正确的**命令（组装逻辑在 core 的 BuildStatusRowCommand，可单测）。
+struct SvRow {
+    std::wstring path;        // 相对仓库根（git 原样给的字节，已转 UTF-16）
+    std::wstring origPath;    // 仅重命名/复制（type 2）
+    char         x = '.', y = '.';
+    char         type = '1';  // '1' | '2' | 'u' | '?'
+    bool IsUntracked() const { return type == '?'; }
+    bool IsConflicted() const { return type == 'u'; }
+    // 「暂存」对这条有内容可做吗？（未跟踪/冲突直接 add；其余看工作区侧是否干净）
+    bool NeedsStage() const {
+        if (IsUntracked() || IsConflicted()) return true;
+        return y != '.' && y != ' ';
+    }
+    // 「取消暂存」对这条有内容可做吗？（只有索引侧与 HEAD 不同才有意义）
+    bool HasStaged() const {
+        if (IsUntracked()) return false;
+        if (IsConflicted()) return true;
+        return x != '.' && x != ' ';
+    }
+};
+
 struct SvState {
     HWND branchLabel = nullptr, branchVal = nullptr, abLabel = nullptr, abVal = nullptr, sumLabel = nullptr;
     HWND list = nullptr, refreshBtn = nullptr, stageBtn = nullptr, unstageBtn = nullptr;
     HWND discardBtn = nullptr, diffBtn = nullptr, openBtn = nullptr;
     HWND hintLabel = nullptr;
-    std::vector<std::wstring> rowPaths;
+    std::vector<SvRow> rows;
 };
 
-void RunGitAndRefresh(HWND view, std::vector<std::wstring> argv) {
+// 未出生分支（还没有 HEAD）下 git restore 会 fatal: could not resolve 'HEAD'。
+bool RepoHasHead() { return !App().status.oid.empty(); }
+
+// 一行 → 一条命令。真正的 argv 组装在 core（BuildStatusRowCommand），这里只负责把
+// 列表里的行映射回 porcelain 条目 —— 这样三条命令的语义可以被单元测试盯着（见 core_tests）。
+void AppendRowCommand(std::vector<std::vector<std::wstring>>* out, const SvRow& row,
+                      StatusRowAction action) {
+    StatusEntry e;
+    e.type = row.type;
+    e.x = row.x;
+    e.y = row.y;
+    e.path = WideToUtf8(row.path);
+    e.origPath = WideToUtf8(row.origPath);
+    std::vector<std::wstring> argv;
+    if (BuildStatusRowCommand(e, action, RepoHasHead(), &argv)) out->push_back(std::move(argv));
+}
+
+void RunGitListAndRefresh(HWND view, const std::vector<std::vector<std::wstring>>& argvList) {
     if (App().gitExe.empty() || App().repoRoot.empty()) return;
-    const RunResult r = RunGitSync(App().gitExe, argv, App().repoRoot, 60000);
-    if (r.exitCode != 0) {
-        GRT_LOGW("gui", "行操作失败 rc=" << r.exitCode << " err=" << Redact(W(r.err)));
-        ::MessageBoxW(view, (Str(IDS_MSG_FAILED) + L"\r\n" + W(r.err)).c_str(),
+    std::wstring firstErr;
+    int bad = 0;
+    for (const auto& argv : argvList) {
+        const RunResult r = RunGitSync(App().gitExe, argv, App().repoRoot, 60000);
+        if (r.exitCode != 0) {
+            ++bad;
+            GRT_LOGW("gui", "行操作失败 rc=" << r.exitCode << " err=" << Redact(W(r.err)));
+            if (firstErr.empty()) firstErr = Trim(W(r.err));
+        }
+    }
+    if (bad) {
+        ::MessageBoxW(view, (Str(IDS_MSG_FAILED) + L"\r\n" + firstErr).c_str(),
                       Str(IDS_TITLE_MAIN).c_str(), MB_OK | MB_ICONWARNING);
     }
     RefreshRepoStatus(view);
 }
 
-std::vector<std::wstring> Selected(SvState* st) {
-    std::vector<std::wstring> out;
+// 只保留被选中、且该操作确实有意义的行
+std::vector<SvRow> SelectedRows(SvState* st, bool needsStage, bool needsUnstage) {
+    std::vector<SvRow> out;
     if (!st->list) return out;
     const int count = ::SendMessageW(st->list, LVM_GETITEMCOUNT, 0, 0);
     for (int i = 0; i < count; ++i) {
-        if (::SendMessageW(st->list, LVM_GETITEMSTATE, i, LVIS_SELECTED) & LVIS_SELECTED) {
-            if (i < static_cast<int>(st->rowPaths.size())) out.push_back(st->rowPaths[i]);
-        }
+        if (!(::SendMessageW(st->list, LVM_GETITEMSTATE, i, LVIS_SELECTED) & LVIS_SELECTED)) continue;
+        if (i >= static_cast<int>(st->rows.size())) continue;
+        const SvRow& row = st->rows[i];
+        if (needsStage && !row.NeedsStage()) continue;
+        if (needsUnstage && !row.HasStaged()) continue;
+        out.push_back(row);
     }
     return out;
 }
 
+std::vector<std::wstring> Selected(SvState* st) {
+    std::vector<std::wstring> out;
+    for (const auto& row : SelectedRows(st, false, false)) out.push_back(App().repoRoot + L"\\" + row.path);
+    return out;
+}
+
+// 三个按钮的可用状态跟着**当前选区**走：
+// 以前一律"列表有行就亮"，于是对未跟踪文件点「取消暂存」时按钮亮着、点下去却什么也不做，
+// 用户无法判断是"没选中"还是"这条本来就没内容"。现在没有选区就看整表、有选区就看选中的那几行。
+void UpdateRowButtons(SvState* st) {
+    if (!st) return;
+    int stageN = 0, unstageN = 0, rowN = 0;
+    const auto sel = SelectedRows(st, false, false);
+    const std::vector<SvRow>& scan = sel.empty() ? st->rows : sel;
+    for (const auto& r : scan) {
+        ++rowN;
+        if (r.NeedsStage()) ++stageN;
+        if (r.HasStaged()) ++unstageN;
+    }
+    ::EnableWindow(st->stageBtn, stageN > 0);
+    ::EnableWindow(st->unstageBtn, unstageN > 0);
+    ::EnableWindow(st->discardBtn, rowN > 0);
+}
+
+// 刷新前记下选中的路径、刷新后按路径还原：
+// ★ 这是「点一次有效、再点就完全没反应」的另一半原因 —— 每次行操作结束后都会重读 status 并
+//   重建列表，重建 = 选区清零；用户看到的却是同一行还在，于是第二次点按钮命中"没选中"这条
+//   早退分支，静默 return，什么都发生不了（刷新按钮 / 自动 fetch 也会走到这里）。
+std::vector<std::wstring> RememberSelection(const SvState* st) {
+    std::vector<std::wstring> sel;
+    if (!st->list) return sel;
+    const int count = ::SendMessageW(st->list, LVM_GETITEMCOUNT, 0, 0);
+    for (int i = 0; i < count; ++i) {
+        if (!(::SendMessageW(st->list, LVM_GETITEMSTATE, i, LVIS_SELECTED) & LVIS_SELECTED)) continue;
+        if (i < static_cast<int>(st->rows.size())) sel.push_back(st->rows[i].path);
+    }
+    return sel;
+}
+
+void RestoreSelection(SvState* st, const std::vector<std::wstring>& sel) {
+    if (!st->list || sel.empty()) return;
+    for (size_t i = 0; i < st->rows.size(); ++i) {
+        for (const auto& p : sel) {
+            if (st->rows[i].path != p) continue;
+            LVITEMW it{};
+            it.mask = LVIF_STATE;
+            it.state = LVIS_SELECTED | LVIS_FOCUSED;
+            it.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+            ::SendMessageW(st->list, LVM_SETITEMSTATE, static_cast<WPARAM>(i),
+                           reinterpret_cast<LPARAM>(&it));
+            break;
+        }
+    }
+}
+
 void RefreshList(HWND hwnd, SvState* st) {
     if (!st->list) return;
+    const std::vector<std::wstring> keepSel = RememberSelection(st);
     ::SendMessageW(st->list, LVM_DELETEALLITEMS, 0, 0);
-    st->rowPaths.clear();
+    st->rows.clear();
     const AppState& app = App();
 
     // 顶部摘要
@@ -100,23 +211,35 @@ void RefreshList(HWND hwnd, SvState* st) {
         item.pszText = const_cast<LPWSTR>(status.c_str());
         const int idx = static_cast<int>(::SendMessageW(st->list, LVM_INSERTITEMW, 0,
                                                        reinterpret_cast<LPARAM>(&item)));
-        std::wstring path = W(e.path);
-        if (!e.origPath.empty()) path = W(e.origPath) + L" \u2192 " + path;
+        std::wstring shown = W(e.path);
+        if (!e.origPath.empty()) shown = W(e.origPath) + L" \u2192 " + shown;
         LVITEMW sub{};
         sub.mask = LVIF_TEXT;
         sub.iItem = idx;
         sub.iSubItem = 1;
-        sub.pszText = const_cast<LPWSTR>(path.c_str());
+        sub.pszText = const_cast<LPWSTR>(shown.c_str());
         ::SendMessageW(st->list, LVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&sub));
-        st->rowPaths.push_back(app.repoRoot + L"\\" + W(e.path));
+        SvRow r;
+        r.path = W(e.path);
+        r.origPath = W(e.origPath);
+        r.x = e.x;
+        r.y = e.y;
+        r.type = e.type;
+        st->rows.push_back(std::move(r));
         ++row;
     }
-    ::EnableWindow(st->stageBtn, row > 0);
-    ::EnableWindow(st->unstageBtn, row > 0);
-    ::EnableWindow(st->discardBtn, row > 0);
+    RestoreSelection(st, keepSel);
+    UpdateRowButtons(st);
     ::EnableWindow(st->diffBtn, app.repoRoot.empty() ? FALSE : TRUE);
     ::EnableWindow(st->openBtn, row > 0);
-    SetText(st->hintLabel, app.repoRoot.empty() ? Str(IDS_LABEL_NO_REPO_HINT) : app.repoRoot);
+    if (app.repoRoot.empty()) {
+        SetText(st->hintLabel, Str(IDS_LABEL_NO_REPO_HINT));
+    } else if (row == 0) {
+        SetText(st->hintLabel, app.repoRoot);
+    } else {
+        // 列表里还没有任何选区时也要把话说明白：这三个按钮都要求"先选中一行"
+        SetText(st->hintLabel, app.repoRoot + L"   \u00b7   " + Str(IDS_MSG_ROW_ACTION_HINT));
+    }
 }
 
 LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -213,34 +336,63 @@ LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case IDC_SV_REFRESH:
                     RefreshRepoStatus(hwnd);
                     return 0;
+                // ★ 没有选中行时以前是 `return 0` —— 点了完全没反应、也不说为什么，
+                //   这就是"三个按钮都无效"最直观的来源。现在明确告知该怎么做。
                 case IDC_SV_STAGE: {
-                    auto paths = Selected(st);
-                    if (paths.empty()) return 0;
-                    std::vector<std::wstring> argv{L"add", L"-A", L"--"};
-                    argv.insert(argv.end(), paths.begin(), paths.end());
-                    RunGitAndRefresh(hwnd, argv);
+                    auto sel = SelectedRows(st, true, false);
+                    if (sel.empty()) {
+                        // 有行但都不需要暂存（比如选中的全是已暂存的）→ 如实说：这事已经做完了
+                        if (!SelectedRows(st, false, false).empty()) {
+                            SetText(st->hintLabel, Str(IDS_MSG_NOTHING_TO_STAGE));
+                            return 0;
+                        }
+                        ::MessageBoxW(hwnd, Str(IDS_MSG_NEED_ROW_SELECTION).c_str(),
+                                      Str(IDS_TITLE_MAIN).c_str(), MB_OK | MB_ICONINFORMATION);
+                        return 0;
+                    }
+                    std::vector<std::vector<std::wstring>> cmds;
+                    for (const auto& r : sel) AppendRowCommand(&cmds, r, StatusRowAction::Stage);
+                    RunGitListAndRefresh(hwnd, cmds);
                     return 0;
                 }
                 case IDC_SV_UNSTAGE: {
-                    auto paths = Selected(st);
-                    if (paths.empty()) return 0;
-                    std::vector<std::wstring> argv{L"restore", L"--staged", L"--"};
-                    argv.insert(argv.end(), paths.begin(), paths.end());
-                    RunGitAndRefresh(hwnd, argv);
+                    auto sel = SelectedRows(st, false, true);
+                    if (sel.empty()) {
+                        if (!SelectedRows(st, false, false).empty()) {
+                            SetText(st->hintLabel, Str(IDS_MSG_NOTHING_TO_UNSTAGE));
+                            return 0;
+                        }
+                        ::MessageBoxW(hwnd, Str(IDS_MSG_NEED_ROW_SELECTION).c_str(),
+                                      Str(IDS_TITLE_MAIN).c_str(), MB_OK | MB_ICONINFORMATION);
+                        return 0;
+                    }
+                    std::vector<std::vector<std::wstring>> cmds;
+                    for (const auto& r : sel) AppendRowCommand(&cmds, r, StatusRowAction::Unstage);
+                    RunGitListAndRefresh(hwnd, cmds);
                     return 0;
                 }
                 case IDC_SV_DISCARD: {
-                    auto paths = Selected(st);
-                    if (paths.empty()) return 0;
-                    const std::wstring msg = Str(IDS_BTN_DISCARD) + L"\r\n\r\n" +
-                                             std::to_wstring(paths.size()) + L" " + Str(IDS_MSG_ENTRIES) +
-                                             L"\r\n" + Str(IDS_MSG_DANGER_HINT);
+                    auto sel = SelectedRows(st, false, false);
+                    if (sel.empty()) {
+                        ::MessageBoxW(hwnd, Str(IDS_MSG_NEED_ROW_SELECTION).c_str(),
+                                      Str(IDS_TITLE_MAIN).c_str(), MB_OK | MB_ICONINFORMATION);
+                        return 0;
+                    }
+                    // 选中里有未跟踪文件时，撤销 = 直接删掉它（不可恢复），单独说清楚
+                    int untracked = 0;
+                    for (const auto& r : sel)
+                        if (r.IsUntracked()) ++untracked;
+                    std::wstring msg = Str(IDS_BTN_DISCARD) + L"\r\n\r\n" +
+                                       std::to_wstring(sel.size()) + L" " + Str(IDS_MSG_ENTRIES) +
+                                       L"\r\n" + Str(IDS_MSG_DANGER_HINT);
+                    if (untracked > 0)
+                        msg += L"\r\n" + std::to_wstring(untracked) + L" " + Str(IDS_MSG_DISCARD_UNTRACKED);
                     if (::MessageBoxW(hwnd, msg.c_str(), Str(IDS_TITLE_MAIN).c_str(),
                                       MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
                         return 0;
-                    std::vector<std::wstring> argv{L"restore", L"--worktree", L"--"};
-                    argv.insert(argv.end(), paths.begin(), paths.end());
-                    RunGitAndRefresh(hwnd, argv);
+                    std::vector<std::vector<std::wstring>> cmds;
+                    for (const auto& r : sel) AppendRowCommand(&cmds, r, StatusRowAction::Discard);
+                    RunGitListAndRefresh(hwnd, cmds);
                     return 0;
                 }
                 case IDC_SV_DIFF: {
@@ -266,6 +418,14 @@ LRESULT CALLBACK ViewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 default:
                     break;
+            }
+            break;
+        }
+        case WM_NOTIFY: {
+            const auto* hdr = reinterpret_cast<NMHDR*>(lp);
+            if (hdr && hdr->idFrom == IDC_SV_LIST && hdr->code == LVN_ITEMCHANGED) {
+                // 选区一变就重算三个按钮的可用状态（见 UpdateRowButtons）
+                UpdateRowButtons(st);
             }
             break;
         }

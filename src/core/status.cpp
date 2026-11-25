@@ -147,4 +147,61 @@ std::wstring DescribeEntry(const StatusEntry& e) {
     return s.empty() ? L"\u5df2\u77e5" : s;
 }
 
+// ------------------------------------------------------- 行操作（状态面板按钮）
+namespace {
+
+bool Tracked(const StatusEntry& e) { return e.type != '?'; }
+bool DirtySide(char c) { return c != '.' && c != ' ' && c != '\0'; }
+
+// 相对路径（UTF-8）→ ":(literal)相对路径"（宽字符 argv）
+std::wstring LiteralOne(const std::string& path) { return L":(literal)" + W(path); }
+
+}  // namespace
+
+bool StatusRowNeedsStage(const StatusEntry& e) {
+    if (e.type == '?' || e.type == 'u') return true;    // 未跟踪 / 冲突：直接 add
+    return DirtySide(e.y);                                 // 工作区侧还有没进索引的改动
+}
+
+bool StatusRowHasStaged(const StatusEntry& e) {
+    if (e.type == '?') return false;                      // 未跟踪的东西从来不在索引里
+    if (e.type == 'u') return true;                       // 冲突：索引里有待清理的三方条目
+    return DirtySide(e.x);                                 // 索引侧与 HEAD 不同
+}
+
+bool BuildStatusRowCommand(const StatusEntry& e, StatusRowAction action, bool hasHead,
+                          std::vector<std::wstring>* argv) {
+    if (!argv || e.path.empty()) return false;
+    // 重命名/复制要连旧路径一起处理，否则 git 只认识新名字
+    std::vector<std::string> paths{e.path};
+    if (e.type == '2' && !e.origPath.empty()) paths.push_back(e.origPath);
+
+    switch (action) {
+        case StatusRowAction::Stage:
+            if (!StatusRowNeedsStage(e)) return false;
+            *argv = {L"add", L"-A", L"--"};
+            break;
+        case StatusRowAction::Unstage:
+            if (!StatusRowHasStaged(e)) return false;
+            // 没有 HEAD 时 git restore 无从比较 → 只能把条目从索引里摘掉
+            *argv = hasHead ? std::vector<std::wstring>{L"restore", L"--staged", L"--"}
+                            : std::vector<std::wstring>{L"rm", L"--cached", L"-r", L"--"};
+            break;
+        case StatusRowAction::Discard:
+            if (!Tracked(e)) {
+                // 未跟踪：没有 HEAD 版本可回去，只能删文件本身
+                *argv = {L"clean", L"-f", L"-d", L"--"};
+                paths.assign(1, e.path);
+                break;
+            }
+            *argv = {L"restore", L"--source=HEAD", L"--staged", L"--worktree", L"--"};
+            // 撤销时只回退新路径：重命名的旧路径此刻往往是未跟踪状态，
+            // 传进去会让 git 整条命令 fail（实测 "pathspec did not match"）。
+            paths.assign(1, e.path);
+            break;
+    }
+    for (const auto& p : paths) argv->push_back(LiteralOne(p));
+    return true;
+}
+
 }  // namespace grt

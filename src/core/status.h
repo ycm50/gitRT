@@ -14,6 +14,9 @@
 
 namespace grt {
 
+// 状态面板列表行的三个操作（顺序与界面上的按钮一致）
+enum class StatusRowAction { Stage, Unstage, Discard };
+
 struct StatusEntry {
     char        x = '.', y = '.';   // X = 暂存侧, Y = 工作区侧
     char        type = '1';         // '1' | '2' | 'u' | '?'
@@ -39,6 +42,24 @@ struct RepoStatus {
 };
 
 RepoStatus ParsePorcelainV2(std::string_view bytes);
+
+// 行操作的 argv 构造（状态面板的三个按钮共用，且**可单测**）。
+// 为什么放在 core：以前这三条命令是在 GUI 的 WM_COMMAND 里拼的，
+// 拼错了没人能断言 —— 结果就是「按了没反应 / 按了做错事」全靠人肉发现。
+//
+// 语义（用真 git 实测过，见 docs/kb/03 的测试清单）：
+//   stage   : git add -A -- :(literal)<path>   （未跟踪也走这条）
+//   unstage : git restore --staged -- :(literal)<path>
+//             没有 HEAD（未出生分支）时改走 git rm --cached -r -- <path>，否则 git 报
+//             "could not resolve HEAD"
+//   discard : 已跟踪 → git restore --source=HEAD --staged --worktree -- <path>
+//             未跟踪   → git clean -f -d -- <path>（没有 HEAD 版本可比，只能删）
+// 路径一律带 :(literal) 前缀：文件名里有 * [ ] ? 时裸路径会被 git 当通配符。
+bool StatusRowNeedsStage(const StatusEntry& e);
+bool StatusRowHasStaged(const StatusEntry& e);
+// 该行能不能做这个操作；能则把 argv 写进 *argv 并返回 true。
+bool BuildStatusRowCommand(const StatusEntry& e, StatusRowAction action, bool hasHead,
+                          std::vector<std::wstring>* argv);
 
 // 状态字符 → 简短中文/符号说明（供列表显示）
 std::wstring DescribeEntry(const StatusEntry& e);

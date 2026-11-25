@@ -97,6 +97,7 @@ int main() {
                 case ParamKind::Revision:       in.params[c.paramKey] = L"HEAD~1"; break;
                 case ParamKind::CommitMessage:  in.params[c.paramKey] = L"selftest"; break;
                 case ParamKind::Pattern:        in.params[c.paramKey] = L"*.log"; break;
+                case ParamKind::ProxyPort:      in.params[c.paramKey] = L"10808"; break;
                 default:                        in.params[c.paramKey] = L"selftest"; break;
             }
         }
@@ -476,6 +477,70 @@ int main() {
                 L"克隆选项：深度非正整数被拦下（" + e2.message + L"）");
     }
 
+    // ---- 8b. 代理设置（端口号 → http://127.0.0.1:<端口>，以及 --global 作用域）----
+    //   两条命令都只碰 http.proxy：git 的 https:// 仓库也读这一个键（实测见 docs/技术实现设计.md）。
+    {
+        auto buildProxy = [](const char* key, const std::wstring& port, const std::wstring& global,
+                             BuiltCommand* out, BuildError* err) {
+            const CommandSpec* spec = FindCommandByKey(key);
+            BuildInput in;
+            in.spec = spec;
+            in.gitExe = L"git.exe";
+            in.repoRoot = L"C:\\selftest\\repo";
+            if (!port.empty()) in.params[spec ? spec->paramKey : "port"] = port;
+            if (!global.empty()) in.flags["global"] = global;
+            return spec && BuildCommand(in, out, err);
+        };
+        auto joined = [](const BuiltCommand& c) {
+            std::wstring s;
+            for (const auto& a : c.argvList.front()) {
+                if (!s.empty()) s += L' ';
+                s += a;
+            }
+            return s;
+        };
+
+        BuiltCommand setG, setL, unsetG;
+        BuildError e1, e2, e3;
+        const bool okSetG = buildProxy("adv.proxy-set", L"10808", L"", &setG, &e1);
+        const std::wstring lineG = okSetG ? joined(setG) : std::wstring();
+        t.Check(okSetG && lineG == L"config --global http.proxy http://127.0.0.1:10808",
+                L"代理设置：端口号自动补全成完整地址，且默认带 --global（" + lineG + L"）");
+
+        const bool okSetL = buildProxy("adv.proxy-set", L"10808", L"0", &setL, &e2);
+        const std::wstring lineL = okSetL ? joined(setL) : std::wstring();
+        t.Check(okSetL && lineL == L"config http.proxy http://127.0.0.1:10808",
+                L"代理设置：取消勾选 --global 后只改当前仓库（" + lineL + L"）");
+
+        const bool okUnset = buildProxy("adv.proxy-unset", L"", L"", &unsetG, &e3);
+        const bool unsetShape = okUnset && unsetG.argvList.size() == 1 &&
+                                unsetG.argvList.front().size() == 4 &&
+                                unsetG.argvList.front()[0] == L"config" &&
+                                unsetG.argvList.front()[1] == L"--global" &&
+                                unsetG.argvList.front()[2] == L"http.proxy" &&
+                                unsetG.argvList.front()[3].empty();
+        t.Check(unsetShape,
+                L"取消代理：config --global http.proxy \"\"（空串必须真的作为一个 argv 元素传下去）");
+
+        // 非法端口必须在构造期被拦下（1..65535 之外的、非数字、空、带前缀的地址）
+        auto rejected = [&](const std::wstring& port) {
+            BuiltCommand b;
+            BuildError e;
+            return !buildProxy("adv.proxy-set", port, L"", &b, &e) && !e.message.empty();
+        };
+        t.Check(rejected(L"0") && rejected(L"70000") && rejected(L"abc") && rejected(L"10808a") &&
+                    rejected(L"http://127.0.0.1:10808"),
+                L"代理设置：非法端口（0 / 70000 / abc / 带前缀地址）在构造期被拒");
+
+        // 端口两侧空白允许（粘贴常见），且补全后仍然只有一个 argv 元素
+        BuiltCommand trimB;
+        BuildError trimE;
+        const bool okTrim = buildProxy("adv.proxy-set", L" 8080 ", L"", &trimB, &trimE);
+        t.Check(okTrim && trimB.argvList.front().size() == 4 &&
+                    trimB.argvList.front().back() == L"http://127.0.0.1:8080",
+                L"代理设置：端口两侧空白被裁掉，仍是「一个」argv 元素");
+    }
+
     // ---- 9. AI 直出命令的只读白名单（"方案直接输出命令"的安全边界） ----
     {
         std::vector<std::wstring> a;
@@ -526,6 +591,90 @@ int main() {
                     !IsInsecureRemoteEndpoint(L"https://api.deepseek.com/v1") &&
                     !IsInsecureRemoteEndpoint(L""),
                 L"明文过网判定：http+本机、https、空值都为假");
+    }
+
+
+    // ---- 11. 状态面板行操作（暂存 / 取消暂存 / 撤销改动）的 argv ----
+    // 为什么这些要放在无窗口测试里：这三条命令以前直接在 GUI 的 WM_COMMAND 里拼，
+    // 结果三处语义都是错的（半暂存文件会被整份暂存、未跟踪文件 unstage/discard 直接报错、
+    // 已暂存的删除撤不回来），而没有任何断言能发现 —— 只有人肉点按钮才会撞上。
+    {
+        auto entry = [](char type, char x, char y) {
+            StatusEntry e;
+            e.type = type;
+            e.x = x;
+            e.y = y;
+            e.path = "a.txt";
+            return e;
+        };
+        auto build = [](const StatusEntry& e, StatusRowAction a, bool hasHead, int* rc) {
+            std::vector<std::wstring> argv;
+            const bool ok = BuildStatusRowCommand(e, a, hasHead, &argv);
+            *rc = ok ? 1 : 0;
+            return argv;
+        };
+        int rc = 0;
+
+        // 未跟踪文件：只能暂存；撤销 = 删文件；取消暂存没有意义
+        const StatusEntry untracked = entry('?', '?', '?');
+        auto argv = build(untracked, StatusRowAction::Stage, true, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"add", L"-A", L"--", L":(literal)a.txt"},
+                L"行操作：未跟踪 → git add -A -- :(literal)a.txt");
+        argv = build(untracked, StatusRowAction::Discard, true, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"clean", L"-f", L"-d", L"--", L":(literal)a.txt"},
+                L"行操作：未跟踪 → 撤销 = git clean（删文件），不是 restore");
+        t.Check(!StatusRowHasStaged(untracked) && build(untracked, StatusRowAction::Unstage, true, &rc).empty(),
+                L"行操作：未跟踪的文件不允许「取消暂存」（以前点了 git 直接 pathspec 报错）");
+
+        // 只改了一半的文件（X=M、Y=M）：暂存仍有事可做，取消暂存也有事可做
+        const StatusEntry half = entry('1', 'M', 'M');
+        t.Check(StatusRowNeedsStage(half) && StatusRowHasStaged(half),
+                L"行操作：半暂存文件两个按钮都该可用");
+
+        // 已经全部暂存（X=M、Y=.）：暂存无事可做，取消暂存有事
+        const StatusEntry stagedOnly = entry('1', 'M', '.');
+        t.Check(!StatusRowNeedsStage(stagedOnly) && StatusRowHasStaged(stagedOnly),
+                L"行操作：已全部暂存 → 「暂存」置灰、「取消暂存」可用");
+        t.Check(build(stagedOnly, StatusRowAction::Stage, true, &rc).empty(),
+                L"行操作：已全部暂存时「暂存」不下发任何命令");
+
+        // 已暂存的删除（X=D）：撤销必须同时回退索引与工作区，否则暂存区里的 D 会留下
+        const StatusEntry stagedDelete = entry('1', 'D', '.');
+        argv = build(stagedDelete, StatusRowAction::Discard, true, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"restore", L"--source=HEAD", L"--staged",
+                                                            L"--worktree", L"--", L":(literal)a.txt"},
+                L"行操作：撤销 = restore --source=HEAD --staged --worktree（索引+工作区一起回退）");
+
+        // 没有 HEAD（未出生分支）：git restore 会 fatal，必须改走 rm --cached
+        argv = build(stagedOnly, StatusRowAction::Unstage, false, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"rm", L"--cached", L"-r", L"--", L":(literal)a.txt"},
+                L"行操作：没有 HEAD 时取消暂存走 git rm --cached（restore 会 fatal: could not resolve HEAD）");
+        argv = build(stagedOnly, StatusRowAction::Unstage, true, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"restore", L"--staged", L"--", L":(literal)a.txt"},
+                L"行操作：有 HEAD 时取消暂存走 git restore --staged");
+
+        // 重命名：暂存/取消暂存要连旧路径一起传（否则 git 只认识新名字）
+        StatusEntry renamed;
+        renamed.type = '2';
+        renamed.x = 'R';
+        renamed.y = '.';
+        renamed.path = "new name.txt";
+        renamed.origPath = "old[1].txt";
+        argv = build(renamed, StatusRowAction::Unstage, true, &rc);
+        t.Check(rc == 1 && argv == std::vector<std::wstring>{L"restore", L"--staged", L"--",
+                                                            L":(literal)new name.txt", L":(literal)old[1].txt"},
+                L"行操作：重命名条目连旧路径一起传，且带空格/方括号也安全（:(literal)）");
+
+        // 冲突条目：暂存与取消暂存都该可用（add 表示"按当前内容解决"）
+        const StatusEntry conflicted = entry('u', 'U', 'U');
+        t.Check(StatusRowNeedsStage(conflicted) && StatusRowHasStaged(conflicted),
+                L"行操作：冲突条目两个按钮都可用");
+
+        // 空路径绝不能拼出 "git add -A -- :(literal)"（那会把整库都 add 进去）
+        StatusEntry noPath = entry('1', 'M', 'M');
+        noPath.path.clear();
+        t.Check(build(noPath, StatusRowAction::Stage, true, &rc).empty(),
+                L"行操作：路径为空时拒绝下发命令（否则 pathspec 为空会波及整库）");
     }
 
     return t.Summary("GitRT 核心单元测试：");

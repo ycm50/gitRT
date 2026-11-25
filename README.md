@@ -37,7 +37,8 @@
 | **克隆选项** | 「克隆到此处…」支持**深度（浅克隆）/单分支/指定分支/不拉标签/部分克隆（`--filter`）/递归子模块**；值型输入在构造期就校验（比如深度必须是正整数），不留到 git 报错 |
 | **合并提交（squash）** | 在「合并提交」窗口里**复选连续的提交** → 合并成一条：改动 = 所有选中提交改动之和，提交信息 = 各 subject 自动拼接（可编辑）；带确认框与真实命令行日志；脚本里可用 `--squash`。**支持合并到基线**：勾到根提交时新提交没有父（整仓覆盖成一个提交），界面与确认框会提示"之后没有上游、推送要 `--force`" |
 | **标签 / 发布窗口** | 「标签列表」和「发布列表」以及打标签 / 推送 / 删除标签 / 创建发布，都在**同一个专用窗口**里：列表（标签：名称/哈希/类型/日期/主题/**是否已推送到远端**；发布：tag/名称/时间/草稿·预发布）+ **选中一行自动填进表单** + 命令预览 + 真实日志。发布走 GitHub CLI（`gh`），没装/未登录时给中文原因，不影响其它功能 |
-| **40 条命令**（含首选项/自检/AI 助手等内部命令） | 初始化 / 克隆 / **状态面板**（在「仓库」分组）/ **打开终端**（可勾「以管理员身份打开」，走 `runas` 触发 UAC）/ 暂存 / 撤销 / 提交 / amend / **提交历史**（在「提交」分组）/ 合并提交 / 拉取 / 推送 / 抓取 / 同步 / 分支切换·新建·合并·变基·删除 / 差异 / 文件历史 / 储藏 / 清理 / 重置 / 维护 / 标签列表·打标签·推送标签·删除标签 / 发布列表·创建发布 / 首选项 / 自检 / AI 助手 …… |
+| **42 条命令**（含首选项/自检/AI 助手等内部命令） | 初始化 / 克隆 / **状态面板**（在「仓库」分组）/ **打开终端**（可勾「以管理员身份打开」，走 `runas` 触发 UAC）/ 暂存 / 撤销 / 提交 / amend / **提交历史**（在「提交」分组）/ 合并提交 / 拉取 / 推送 / 抓取 / 同步 / 分支切换·新建·合并·变基·删除 / 差异 / 文件历史 / 储藏 / 清理 / 重置 / 维护 / **设置代理·取消代理**（在「高级」分组）/ 标签列表·打标签·推送标签·删除标签 / 发布列表·创建发布 / 首选项 / 自检 / AI 助手 …… |
+| **代理设置** | 「设置代理…」只填**端口号**（如 `10808`），构造期自动补全成 `http://127.0.0.1:10808`，写的是 `git config http.proxy`；旁边可勾 **「全局（--global）」**（默认勾上 = 对这台机器所有仓库生效，不勾 = 只改当前仓库）。「取消代理设置」把该键写成空串（git 文档语义 = 不走代理，且**优先于环境变量 `http_proxy`**，所以它才是真的"取消"）。两条命令都只碰 `http.proxy` —— git 的 **https:// 仓库也读这一个键**（实测） |
 | **参数面板** | 每条命令的选项、参数、**即将执行的完整命令行实时预览**；危险操作需二次确认；**勾选类选项就地留出参数输入位** —— 如勾「强制推送（安全版 --force-with-lease）」后紧邻出现输入框，可填 `origin/main` 或 `origin/main:abc1234`，留空则发纯开关（未勾选时输入内容一律不进 argv） |
 | **执行反馈** | 点「执行」**立即**弹出执行窗口：标题与日志首行是**真实命令行**、输出实时流式回传、结束保留窗口（`Esc`/关闭）；结束后自动**重读 `git status`** 刷新状态面板与底部状态栏 |
 | **状态面板 / 文本窗口** | 文件状态一览（暂存/未暂存/未跟踪）、差异、提交历史、自检报告，可复制 |
@@ -102,6 +103,9 @@ pwsh -File uninstall.ps1 -DryRun          # 只看会删什么
 `install.ps1` 做四件事：① 检查 pwd／目标盘可写／发布包文件齐备；② 停掉在跑的 GitRT，
 把 `app\` 里的二进制（`GitRT.exe` / `GitRT.Shell.dll` / `GitRT.ShellProbe.exe`）连同
 `package\`（稀疏包清单与图标）、README/LICENSE、以及 `uninstall.ps1` 释放到 **`<盘根>\gitRT`**；
+**稀疏包的内容单独放 `master\` 子目录**（清单 + `Assets\` + `GitRT.Shell.dll`），`Add-AppxPackage -Register`
+的 `-ExternalLocation` 指向 `master\` 而不是安装根 —— 这样 GUI 的 exe 落在包外，任务栏才会用
+exe 内嵌的 `gitrt.ico`（否则会显示成空白方块，详见《支持矩阵》§2.1b）；
 ③ **写入注册表 `HKCU\Software\GitRT`**（`InstallDir` / `Version` / `InstalledAt` /
 `UninstallString` / `ExePath`，用于卸载与自检，**不需要管理员权限**）；
 ④ 冒烟自检（跑一次 `--list-commands` 确认能启动、命令表正常）。
@@ -151,10 +155,10 @@ pwsh -File packaging\scripts\dev-uninstall.ps1
 build\release\src\gui\GitRT.exe "D:\some\repo"          # 打开主窗口并切到该仓库
 ```
 
-### 想在本地把 CI 的检查也跑一遍
+### 本地检查（CI 不再跑测试，这些全部在本机做）
 
 ```powershell
-# ① 告警门禁（CI 就是这么跑的；本地默认 OFF，所以要在命令行显式打开）
+# ① 告警门禁（CI 也带这个开关；本地默认 OFF，所以要在命令行显式打开）
 cmake --preset ucrt64-debug -DGRT_WERROR=ON -DCMAKE_MAKE_PROGRAM=A:/msys64/ucrt64/bin/ninja.exe
 cmake --build build/debug --parallel
 
@@ -167,7 +171,8 @@ pwsh -File tools/test-squash.ps1      -Exe build/debug/src/gui/GitRT.exe
 pwsh -File tools/test-clone.ps1       -Exe build/debug/src/gui/GitRT.exe
 pwsh -File tools/test-tag-release.ps1 -Exe build/debug/src/gui/GitRT.exe
 
-# ④ 或者：把 CI 的每个步骤在本机按序重放一遍（会模拟 GITHUB_ENV / GITHUB_PATH 传递）
+# ④ 或者：把 workflow 里剩下的每个步骤在本机按序重放一遍（模拟 GITHUB_ENV / GITHUB_PATH 传递）
+#    注意它只是重放 workflow：workflow 里已经不含测试步骤，测试仍以 ①②③ 为准
 pwsh -File tools/ci-run-steps.ps1
 ```
 
@@ -286,7 +291,7 @@ pwsh -File tools\test-all.ps1
 | `tools\demo-ai-prompt.ps1` | 系统提示词端到端：自定义提示词确实进了请求体、留空回落到内置默认、首选项里能载入并保存（13 项） |
 | `tools\test-tag-release.ps1` | 标签/发布端到端：打·推·删标签 + 发布列表。其中 **H 段用 `GITRT_GH_EXE` 注入假 gh**，让「发布列表非空 → 字段解析」这条**不依赖真 gh 是否安装**也能真跑（62 项 + 1 跳过） |
 | `tools\test-remote.ps1` | 远端基线（远端前进→落后、本地提交→领先、两段标注）+ 上游设置 + 远端地址增删改 + **5 种还原**（检出/新建分支/软/混合/硬）+ 6 类拒绝（62 项） |
-| `tools\ci-run-steps.ps1`（配 `tools\ci-extract-steps.py`） | 把 `.github/workflows/build.yml` 每个步骤抽出来在本机按序执行、模拟 `GITHUB_ENV`/`GITHUB_PATH` 传递——**推之前先在本机把 CI 跑一遍**（发现过"原生命令管道提前关闭导致步骤退出码 1"和"UCRT64_BIN 为空写坏 CMakeCache"两个坑） |
+| `tools\ci-run-steps.ps1`（配 `tools\ci-extract-steps.py`） | 把 `.github/workflows/build.yml` 每个步骤抽出来在本机按序执行、模拟 `GITHUB_ENV`/`GITHUB_PATH` 传递——**推之前先在本机把 CI 的构建路径跑一遍**（发现过"原生命令管道提前关闭导致步骤退出码 1"和"UCRT64_BIN 为空写坏 CMakeCache"两个坑）；workflow 里已无测试步骤，测试见上面的 ①②③ |
 | `tools\test-install-uninstall.ps1` | install/uninstall 端到端：pwd→`<盘根>\gitRT`、注册表写入与清理、目录删除、AI 设置备份、幂等（21 项，真装真卸） |
 | `tools\demo-remote.ps1` | 驱动 GUI：提交历史显示远端基线两段、远端窗口列出分支并抓取/设上游、还原窗口选提交→检出并确认（截图 `docs/images/remote-window.png`、`restore-window.png`） |
 
@@ -316,14 +321,18 @@ pwsh -File packaging\scripts\build-msix.ps1 -LayoutOnly     # 只组装稀疏包
 
 ## CI（GitHub Actions）
 
-`.github/workflows/build.yml` 与本地完全同一套流程。**只允许手动触发**（`workflow_dispatch`）——
-push、PR 都不会自动跑，因为这条流水线的终点是「创建 GitHub Release」，而发布是产品决策。
+``.github/workflows/build.yml` **只做构建 + 打包 + 发布，不含任何测试环节**（按用户要求）。
+**只允许手动触发**（`workflow_dispatch`）——push、PR 都不会自动跑，因为这条流水线的终点是
+「创建 GitHub Release」，而发布是产品决策。
+
+> 测试全部在本机跑（见上面的「测试」与「界面级验证」）：CTest、GUI 自检、Shell 探针、
+> 功能套件、安装/卸载端到端**都从 workflow 里移除了**，不要再加回去。
 
 
 | 阶段 | 内容 |
 | --- | --- |
-| `build`（Debug + Release 矩阵） | MSYS2 UCRT64 工具链 → 配置/构建（**`-DGRT_WERROR=ON`**）→ `ctest`（3 个用例）→ **GUI 自检** → **Shell 自检 + 菜单 dump** → 功能套件（**只在 Release 那一路**跑：纯 CLI 行为，与构建类型无关）→ 上传产物 |
-| `package` | **复用 build job 的 Release 产物**（`download-artifact` → `packaging/scripts/stage-artifacts.ps1` 归位），**不再重装 MSYS2、不再重建** → `build-release.ps1` 组装发布包（`app\` + `package\` + 安装脚本 + zip）→ 安装/卸载端到端 → 上传 zip |
+| `build`（Debug + Release 矩阵） | MSYS2 UCRT64 工具链 → 配置/构建（**`-DGRT_WERROR=ON`**，告警即失败是**编译门禁**）→ 上传产物（`selftest-*.txt` 不再产出，测试已移出 CI） |
+| `package` | **复用 build job 的 Release 产物**（`download-artifact` → `packaging/scripts/stage-artifacts.ps1` 归位），**不再重装 MSYS2、不再重建** → `build-release.ps1` 组装发布包（`app\` + `package\` + 安装脚本 + zip）→ 上传 zip（安装/卸载端到端已移出 CI，本地跑 `tools/test-install-uninstall.ps1`） |
 | `release`（**构建全部成功之后**） | `needs: [build, package]` + 显式校验两者 `result == 'success'` —— 构建没全绿就不会打 tag、不会建 Release。**唯一触发方式**：手动 `workflow_dispatch` 并在 **`tag` 输入框里填版本号**（形如 `v1.2.3`，必填）。**同名 tag / Release 一律覆盖**：tag 用 `git tag -f` + `git push --force` 指到本次 commit；Release 先 `gh release delete --yes` 再重建，标题与说明都来自本次构建。发布包版本号直接取这个 tag（去掉前导 `v`），所以包名、exe `FileVersion`、Release tag 三者一致 |
 
 **编译缓存**：CI 装 `mingw-w64-ucrt-x86_64-ccache`，用 `actions/cache` 缓存 `$RUNNER_TEMP/ccache`
@@ -347,8 +356,8 @@ push、PR 都不会自动跑，因为这条流水线的终点是「创建 GitHub
 - **告警当门禁**：CI 两个配置都带 `-DGRT_WERROR=ON`；本地默认 OFF（方便边写边调），提交前建议自己开一次跑通。
   版本号也只有一个来源（`packaging/identity.json`）——`GRT_VERSION`、exe/DLL 的 `FileVersion`、MSIX 清单全部由它派生，**改了它就会自动触发重新 configure**。
 
-> 需要"注册身份包 + 交互式桌面"的用例（`tools/test-all.ps1` 的 D 阶段、现代菜单聚合）**不在 CI 跑**，
-> 因为在 runner 上要开发者模式与真实桌面会话；它们在本地按下面的「界面级验证」执行。
+> 所有测试（含需要"注册身份包 + 交互式桌面"的 `tools/test-all.ps1` D 阶段）**都不在 CI 跑**，
+> 一律在本机按下面的「界面级验证」执行。
 
 ---
 ## 项目结构
@@ -364,6 +373,7 @@ cmake/           身份与 GUID 生成、Shell 导出表校验
 packaging/       稀疏身份包清单、Assets（图标）、install / uninstall / build-msix / build-release / stage-artifacts
 tools/           端到端与界面验证脚本、mock AI 服务、注册辅助
 docs/            产品设计 / 技术实现设计 / 支持矩阵 / 调研材料 / 截图
+docs/kb/         **仓库开发知识库**（给人读，也喂给 kb-rag；.kb/kb.sqlite 随仓库提交）
 ```
 
 设计要点（详见技术文档）：
@@ -413,6 +423,7 @@ docs/            产品设计 / 技术实现设计 / 支持矩阵 / 调研材料
 | [docs/技术实现设计.md](docs/技术实现设计.md) | 工程结构、COM 实现、wire format、Git 引擎、AI、打包、测试落点、**进度与偏差记录** |
 | [docs/支持矩阵.md](docs/支持矩阵.md) | M0 待实测项（S1–S6）结论、场景 × 菜单可见性矩阵 |
 | [docs/research/git-context-menu-zh.md](docs/research/git-context-menu-zh.md) | 调研材料（含逐条 URL 出处：菜单机制、git 后端、凭据、性能） |
+| [docs/kb/00-索引.md](docs/kb/00-索引.md) | **仓库开发知识库**（`docs/kb/*.md` + `.kb/kb.sqlite`）：结构、约定、踩过的坑、怎么排错。用 kb-rag 直接查，也可当文档读；重建用 `pwsh -File tools/kb-build.ps1` |
 | [CHANGELOG.md](CHANGELOG.md) | 更新记录（用户可感知的新增/修复/变更 + 升级提示） |
 | [SECURITY.md](SECURITY.md) | 安全策略与威胁模型（凭据处理、信任边界、审计位置） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与开发（硬约束、提交前必跑的四件事、测试写在哪） |

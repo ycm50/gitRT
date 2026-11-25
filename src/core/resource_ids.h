@@ -48,6 +48,9 @@
 #define IDS_CMD_ADV_CLEAN          2601
 #define IDS_CMD_ADV_RESET          2602
 #define IDS_CMD_ADV_MAINTENANCE    2607
+// ---- 代理设置（adv.proxy-set / adv.proxy-unset）
+#define IDS_CMD_ADV_PROXY_SET      2608   // 设置代理…（端口号 → http://127.0.0.1:<端口>）
+#define IDS_CMD_ADV_PROXY_UNSET    2609   // 取消代理设置
 #define IDS_CMD_APP_SETTINGS       2701
 #define IDS_CMD_APP_DOCTOR         2702
 #define IDS_CMD_APP_AI             2703
@@ -111,6 +114,10 @@
 #define IDS_TERM_CMD               3043
 // 「以管理员身份打开」：勾上后走 ShellExecuteW 的 runas 动词（触发 UAC）
 #define IDS_FLAG_TERMINAL_ADMIN    3056
+// ---- 代理设置：作用域开关（勾 = git config --global，不勾 = 只对本仓库）
+#define IDS_FLAG_GLOBAL            3057
+// 端口号输入框的说明（只填数字，构造期补全成 http://127.0.0.1:<端口>）
+#define IDS_PARAM_PROXY_PORT       3107
 #define IDS_MSG_TERMINAL_UAC_CANCELLED 4120
 #define IDS_MSG_TERMINAL_ELEVATE_FAILED 4121
 
@@ -162,6 +169,12 @@
 #define IDS_BTN_UNSTAGE 5303
 #define IDS_BTN_DISCARD 5304
 #define IDS_BTN_DIFF    5305
+// 状态面板行操作：没有选中行 / 选中了但这条没有可做的事，都要说清楚（别再静默 return）
+#define IDS_MSG_ROW_ACTION_HINT     4030   // 提示行：这三个按钮要先选中一行
+#define IDS_MSG_NEED_ROW_SELECTION  4031   // 弹框：请先在列表里选中要操作的条目
+#define IDS_MSG_NOTHING_TO_STAGE    4032   // 选中项都已暂存
+#define IDS_MSG_NOTHING_TO_UNSTAGE  4033   // 选中项都没有暂存内容
+#define IDS_MSG_DISCARD_UNTRACKED   4034   // 其中 N 个是未跟踪文件，将被删除
 
 // ------------------------------------------------------------ 状态摘要
 #define IDS_SUM_STAGED     5400

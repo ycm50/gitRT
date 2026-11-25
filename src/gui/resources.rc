@@ -18,6 +18,7 @@ BEGIN
   IDS_PARAM_REVISION  "修订（如 HEAD~1、提交哈希）"
   IDS_PARAM_TAG       "标签名"
   IDS_PARAM_PATTERN   "忽略模式（每行一个）"
+  IDS_PARAM_PROXY_PORT "端口号（只填数字，例如 10808 → 自动补成 http://127.0.0.1:10808）"
 
   IDS_MSG_READY          "就绪"
   IDS_MSG_NO_REPO        "尚未选择仓库"
@@ -183,6 +184,12 @@ IDS_BTN_AI_RESET_PROMPT        "恢复默认提示词"
   IDS_BTN_UNSTAGE "取消暂存"
   IDS_BTN_DISCARD "撤销改动"
   IDS_BTN_DIFF    "查看差异"
+
+  IDS_MSG_ROW_ACTION_HINT    "先在列表里选中一行，再点下面的按钮"
+  IDS_MSG_NEED_ROW_SELECTION "请先在列表里选中要操作的条目（这三个按钮都作用在选中的行上）。"
+  IDS_MSG_NOTHING_TO_STAGE   "选中的条目都已经暂存过了，没有需要再暂存的内容。"
+  IDS_MSG_NOTHING_TO_UNSTAGE "选中的条目都没有暂存内容（未跟踪文件本来就不在暂存区）。"
+  IDS_MSG_DISCARD_UNTRACKED  "其中未跟踪文件会被直接删除（不经过回收站，不可恢复）。"
 
   IDS_SUM_STAGED     "暂存"
   IDS_SUM_MODIFIED   "修改"
@@ -376,6 +383,12 @@ IDS_BTN_AI_RESET_PROMPT        "Reset to default"
   IDS_BTN_UNSTAGE "Unstage"
   IDS_BTN_DISCARD "Discard"
   IDS_BTN_DIFF    "View diff"
+
+  IDS_MSG_ROW_ACTION_HINT    "Select a row in the list first, then click a button below"
+  IDS_MSG_NEED_ROW_SELECTION "Select the entries to act on first (these buttons apply to the selected rows)."
+  IDS_MSG_NOTHING_TO_STAGE   "Everything selected is already staged."
+  IDS_MSG_NOTHING_TO_UNSTAGE "Nothing selected has staged content (untracked files are not in the index)."
+  IDS_MSG_DISCARD_UNTRACKED  "Untracked files among them will be deleted (not moved to the Recycle Bin)."
 
   IDS_SUM_STAGED     "Staged"
   IDS_SUM_MODIFIED   "Modified"
